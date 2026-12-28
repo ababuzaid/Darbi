@@ -1,0 +1,143 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>دربي</title>
+<style>
+*{box-sizing:border-box;font-family:-apple-system,"Geeza Pro",sans-serif}
+html,body{margin:0;height:100%;background:#1f2a24;color:#f3ead7}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#info{padding:10px;font-size:18px;text-align:center;min-height:64px}
+#wrap{flex:1;position:relative;min-height:0}
+canvas{width:100%;height:100%;display:block;touch-action:none;background:#d9ccab}
+#zoom{position:absolute;left:8px;top:8px;display:grid;gap:6px}
+#credit{position:absolute;right:4px;bottom:2px;font-size:10px;color:#222}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px}
+button{font-size:16px;padding:12px 6px;border:0;border-radius:8px;background:#f3ead7;color:#1f2a24}
+button.on{background:#e8702a;color:#fff}
+#list{max-height:22%;overflow:auto;padding:0 8px}
+#list div{display:flex;gap:6px;margin-bottom:6px}#list button:first-child{flex:1}
+</style></head><body>
+<div id="info">جاري البحث عن الأقمار…</div>
+<div id="wrap"><canvas id="c"></canvas>
+<div id="zoom"><button id="zi">+</button><button id="zo">−</button></div><div id="credit">© OpenStreetMap</div></div>
+<nav><button id="rec">سجّل المسار</button><button id="save">احفظ موقعي</button><button id="back">ارجع على دربي</button>
+<button id="add">أضف إحداثيات</button><button id="me">وين أنا</button><button id="gpx">صدّر GPX</button>
+<button id="layer">قمر صناعي</button><button id="img">صورة خريطة</button><button id="imp">استورد GPX</button>
+<button id="clear">امسح المسار</button></nav><div id="list"></div>
+<input type="file" id="imgFile" accept="image/*" hidden>
+<input type="file" id="gpxFile" accept=".gpx,application/gpx+xml,text/xml" hidden>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+let S={track:[],pts:[],layer:'osm',ov:null};
+try{S=JSON.parse(localStorage.getItem('darbi'))||S}catch(e){}
+const store=()=>{try{localStorage.setItem('darbi',JSON.stringify(S))}catch(e){alert('ما انحفظت البيانات، صدّر GPX')}};
+let pos=null,view=S.track.at(-1)||[24.7136,46.6753],z=15,follow=true,rec=false,backI=null,goal=null,lock=null;
+const R=Math.PI/180;
+const xy=([a,o],zz=z)=>{const n=256*2**zz,s=Math.sin(a*R);return[(o+180)/360*n,(.5-Math.log((1+s)/(1-s))/(4*Math.PI))*n]};
+const ll=(x,y)=>{const n=256*2**z;return[Math.atan(Math.sinh(Math.PI*(1-2*y/n)))/R,x/n*360-180]};
+const dist=(a,b)=>{const h=Math.sin((b[0]-a[0])*R/2)**2+Math.cos(a[0]*R)*Math.cos(b[0]*R)*Math.sin((b[1]-a[1])*R/2)**2;return 12742000*Math.asin(Math.sqrt(h))};
+const dir=(a,b)=>{const y=Math.sin((b[1]-a[1])*R)*Math.cos(b[0]*R),x=Math.cos(a[0]*R)*Math.sin(b[0]*R)-Math.sin(a[0]*R)*Math.cos(b[0]*R)*Math.cos((b[1]-a[1])*R);return(Math.atan2(y,x)/R+360)%360};
+const names=['شمال','شمال شرق','شرق','جنوب شرق','جنوب','جنوب غرب','غرب','شمال غرب'];
+const fmt=m=>m<1000?Math.round(m)+' م':(m/1000).toFixed(2)+' كم';
+const tiles={};
+function tile(x,y){const k=S.layer+'/'+z+'/'+x+'/'+y;let i=tiles[k];if(!i){i=tiles[k]=new Image();i.crossOrigin='anonymous';i.onload=draw;i.onerror=()=>setTimeout(()=>delete tiles[k],10000);i.src=S.layer==='sat'?'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/'+z+'/'+y+'/'+x:'https://tile.openstreetmap.org/'+z+'/'+x+'/'+y+'.png'}return i}
+let ovImg=null;
+function loadOv(){ovImg=null;if(S.ov){ovImg=new Image();ovImg.onload=draw;ovImg.src=S.ov.src}}
+function draw(){
+ const w=cv.clientWidth,h=cv.clientHeight,d=devicePixelRatio;cv.width=w*d;cv.height=h*d;g.scale(d,d);
+ const [cx,cy]=xy(view),ox=cx-w/2,oy=cy-h/2;
+ for(let x=Math.floor(ox/256);x*256<ox+w;x++)for(let y=Math.floor(oy/256);y*256<oy+h;y++){const i=tile(x,y);if(i.complete&&i.naturalWidth)g.drawImage(i,x*256-ox,y*256-oy)}
+ const P=p=>{const[x,y]=xy(p);return[x-ox,y-oy]};
+ if(S.ov&&ovImg&&ovImg.complete&&ovImg.naturalWidth){const[a,b]=P(S.ov.ne),[c,d]=P(S.ov.sw);g.globalAlpha=S.ov.alpha??.85;g.drawImage(ovImg,c,b,a-c,d-b);g.globalAlpha=1}
+ const line=(a,c,wd)=>{g.beginPath();a.forEach((p,i)=>g[i?'lineTo':'moveTo'](...P(p)));g.strokeStyle=c;g.lineWidth=wd;g.stroke()};
+ const dot=(p,c,r)=>{g.beginPath();g.arc(...P(p),r,0,7);g.fillStyle=c;g.fill()};
+ line(S.track,'#e8702a',5);
+ S.pts.forEach(p=>{dot(p.p,'#8b1e1e',7);g.fillStyle='#000';g.font='14px sans-serif';const[x,y]=P(p.p);g.fillText(p.n,x-9,y)});
+ const t=backI!==null?S.track[backI]:goal&&goal.p;
+ if(pos&&t){line([pos,t],'#1456c4',3);dot(t,'#1456c4',6)}
+ if(pos)dot(pos,'#1456c4',9);
+}
+function info(acc){
+ if(!pos)return;
+ let s='دقة الموقع ±'+Math.round(acc||0)+' م';
+ const t=backI!==null?S.track[backI]:goal&&goal.p;
+ if(t){const b=dir(pos,t);s+='<br>اتجه '+names[Math.round(b/45)%8]+' ('+Math.round(b)+'°) مسافة '+fmt(dist(pos,t))}
+ if(backI!==null){let m=dist(pos,S.track[backI]);for(let i=backI;i>0;i--)m+=dist(S.track[i],S.track[i-1]);s+='<br>باقي للبداية '+fmt(m)}
+ else{let m=0;S.track.forEach((p,i)=>i&&(m+=dist(S.track[i-1],p)));s+='<br>طول المسار '+fmt(m)}
+ $('info').innerHTML=s;
+}
+if(!navigator.geolocation)$('info').textContent='جهازك ما يدعم تحديد الموقع';
+else navigator.geolocation.watchPosition(e=>{
+ const c=e.coords;pos=[c.latitude,c.longitude];
+ if(rec&&c.accuracy<=30){const l=S.track.at(-1);if(!l||dist(l,pos)>=5){S.track.push(pos);store()}}
+ if(backI!==null)while(backI>0&&dist(pos,S.track[backI])<20)backI--;
+ if(follow)view=pos;draw();info(c.accuracy);
+},()=>$('info').textContent='ما قدرت أوصل للموقع. فعّل خدمات الموقع للمتصفح',{enableHighAccuracy:true,maximumAge:0});
+async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(rec||backI!==null))awake()});
+function setRec(v){rec=v;$('rec').classList.toggle('on',v);$('rec').textContent=v?'أوقف التسجيل':'سجّل المسار';if(v)awake()}
+$('rec').onclick=()=>{backI=null;$('back').classList.remove('on');setRec(!rec)};
+$('back').onclick=()=>{
+ if(backI!==null){backI=null}else{
+  if(!pos||S.track.length<2)return alert('ما فيه مسار محفوظ أو ما تحدد موقعك');
+  setRec(false);goal=null;let best=0;S.track.forEach((p,i)=>{if(dist(pos,p)<dist(pos,S.track[best]))best=i});backI=best;follow=true;awake()}
+ $('back').classList.toggle('on',backI!==null);draw();info()};
+function addPt(p){const n=prompt('اسم النقطة','نقطة '+(S.pts.length+1));if(n===null)return;S.pts.push({n:n||'نقطة',p});store();list();draw()}
+$('save').onclick=()=>pos?addPt(pos):alert('انتظر تحديد موقعك');
+function parse(s){
+ const dms=[...s.matchAll(/(\d+(?:\.\d+)?)\s*°\s*(\d+(?:\.\d+)?)\s*['′]\s*(\d+(?:\.\d+)?)\s*["″]\s*([NSEW])/gi)].map(m=>(+m[1]+m[2]/60+m[3]/3600)*(/[SW]/i.test(m[4])?-1:1));
+ const n=dms.length===2?dms:(s.match(/-?\d+(\.\d+)?/g)||[]).map(Number);
+ if(n.length!==2)return null;
+ if(Math.abs(n[0])>33&&Math.abs(n[1])<=33)n=[n[1],n[0]];
+ return Math.abs(n[0])<85&&Math.abs(n[1])<=180?n:null}
+$('add').onclick=()=>{const s=prompt('الصق الإحداثيات (خط العرض ثم الطول)');if(!s)return;const p=parse(s);if(!p)return alert('صيغة غير مفهومة');follow=false;view=p;addPt(p)};
+function list(){$('list').innerHTML='';S.pts.forEach((p,i)=>{const d=document.createElement('div'),a=document.createElement('button'),x=document.createElement('button');
+ a.textContent='روح إلى '+p.n;a.onclick=()=>{goal=p;backI=null;$('back').classList.remove('on');follow=false;view=p.p;draw();info()};
+ x.textContent='حذف';x.onclick=()=>{if(confirm('تحذف '+p.n+'؟')){S.pts.splice(i,1);if(goal===p)goal=null;store();list();draw()}};
+ d.append(a,x);$('list').append(d)})}
+$('clear').onclick=()=>{if(confirm('تمسح المسار المسجل؟')){S.track=[];backI=null;$('back').classList.remove('on');store();draw();info()}};
+$('gpx').onclick=async()=>{
+ const esc=s=>s.replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+ const x='<?xml version="1.0"?><gpx version="1.1" creator="darbi" xmlns="http://www.topografix.com/GPX/1/1">'+S.pts.map(p=>`<wpt lat="${p.p[0]}" lon="${p.p[1]}"><name>${esc(p.n)}</name></wpt>`).join('')+'<trk><trkseg>'+S.track.map(p=>`<trkpt lat="${p[0]}" lon="${p[1]}"/>`).join('')+'</trkseg></trk></gpx>';
+ const f=new File([x],'darbi.gpx',{type:'application/gpx+xml'});
+ if(navigator.canShare&&navigator.canShare({files:[f]}))return navigator.share({files:[f]}).catch(()=>{});
+ const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()};
+$('me').onclick=()=>{follow=true;if(pos)view=pos;draw()};
+$('zi').onclick=()=>{z=Math.min(19,z+1);draw()};$('zo').onclick=()=>{z=Math.max(4,z-1);draw()};
+let last=null;
+cv.onpointerdown=e=>{last=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!last)return;const[x,y]=xy(view);view=ll(x-(e.clientX-last[0]),y-(e.clientY-last[1]));last=[e.clientX,e.clientY];follow=false;draw()};
+cv.onpointerup=cv.onpointercancel=()=>last=null;
+function setLayer(){const sat=S.layer==='sat';$('layer').textContent=sat?'خريطة شوارع':'قمر صناعي';$('layer').classList.toggle('on',sat);$('credit').textContent=sat?'Esri, Maxar, Earthstar Geographics':'© OpenStreetMap'}
+$('layer').onclick=()=>{S.layer=S.layer==='sat'?'osm':'sat';store();setLayer();draw()};
+$('img').onclick=()=>{
+ if(S.ov&&confirm('عندك صورة خريطة مثبتة. اضغط موافق لحذفها، أو إلغاء لاستبدالها بصورة جديدة')){S.ov=null;ovImg=null;store();draw();return}
+ $('imgFile').click()};
+$('imgFile').onchange=e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ const ne=parse(prompt('إحداثيات الركن الشمالي الشرقي للصورة (أعلى اليمين)')||'');
+ const sw=ne&&parse(prompt('إحداثيات الركن الجنوبي الغربي للصورة (أسفل اليسار)')||'');
+ if(!ne||!sw)return alert('صيغة إحداثيات غير مفهومة');
+ const r=new FileReader();
+ r.onload=()=>{const i=new Image();i.onload=()=>{
+   const c=document.createElement('canvas'),m=Math.min(1,1600/Math.max(i.width,i.height));
+   c.width=Math.round(i.width*m);c.height=Math.round(i.height*m);
+   c.getContext('2d').drawImage(i,0,0,c.width,c.height);
+   S.ov={src:c.toDataURL('image/jpeg',.82),ne,sw,alpha:.85};store();loadOv();follow=false;view=[(ne[0]+sw[0])/2,(ne[1]+sw[1])/2];draw();
+   alert('ثبتت الصورة على الخريطة وتنحفظ على جهازك')};
+  i.src=r.result};
+ r.readAsDataURL(f)};
+$('imp').onclick=()=>$('gpxFile').click();
+$('gpxFile').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ const doc=new DOMParser().parseFromString(await f.text(),'text/xml');
+ const trk=[...doc.getElementsByTagName('trkpt')].map(p=>[+p.getAttribute('lat'),+p.getAttribute('lon')]).filter(p=>isFinite(p[0])&&isFinite(p[1]));
+ const wpt=[...doc.getElementsByTagName('wpt')].map(p=>({n:p.getElementsByTagName('name')[0]?.textContent||'نقطة',p:[+p.getAttribute('lat'),+p.getAttribute('lon')]}));
+ if(!trk.length&&!wpt.length)return alert('ما لقيت مسارًا أو نقاطًا في الملف');
+ if(trk.length&&S.track.length&&!confirm('يستبدل المسار الحالي بالمسار المستورد؟'))return;
+ if(trk.length)S.track=trk;
+ S.pts.push(...wpt);store();list();
+ const c=trk[0]||wpt[0].p;follow=false;view=c;draw();
+ alert('استوردت '+(trk.length?trk.length+' نقطة مسار':'')+(trk.length&&wpt.length?' و':'')+(wpt.length?wpt.length+' نقطة محفوظة':''))};
+addEventListener('resize',draw);list();setLayer();loadOv();draw();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
