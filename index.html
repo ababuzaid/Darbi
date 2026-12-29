@@ -40,7 +40,7 @@ button{border:0;cursor:pointer}
 <div class="pill" id="title">دربي</div>
 <div class="pill" id="gps">جاري البحث عن الأقمار…</div>
 <div id="tools"><button id="layer">قمر صناعي</button><button id="zi">＋</button><button id="zo">－</button><button id="me">موقعي</button></div>
-<div class="pill" id="guide"></div>
+<div class="pill" id="guide"><span id="guideTxt"></span> <button id="guideX" style="background:#b33a1e;color:#fff;border-radius:999px;padding:2px 9px;font-size:12px">إلغاء ✕</button></div>
 <div id="pinCard"><b id="pinCoords"></b><div><button id="pinSave">احفظ كنقطة</button><button id="pinGo">روح لها</button><button id="pinX">إلغاء</button></div></div>
 <div id="credit">© OpenStreetMap</div></div>
 <div id="stats">
@@ -96,7 +96,7 @@ function info(acc){
  const t=backI!==null?S.track[backI]:goal&&goal.p;
  if(pos&&t){const b=dir(pos,t);let s='اتجه '+names[Math.round(b/45)%8]+' '+Math.round(b)+'° • '+fmt(dist(pos,t));
   if(backI!==null){let r=dist(pos,S.track[backI]);for(let i=backI;i>0;i--)r+=dist(S.track[i],S.track[i-1]);s+=' • باقي للبداية '+fmt(r)}
-  $('guide').textContent=s;$('guide').style.display='block'}
+  $('guideTxt').textContent=s;$('guide').style.display='block'}
  else $('guide').style.display='none';
 }
 setInterval(()=>{if(rec)info()},1000);
@@ -138,12 +138,18 @@ $('gpx').onclick=async()=>{
  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()};
 $('me').onclick=()=>{follow=true;if(pos)view=pos;draw()};
 $('zi').onclick=()=>{z=Math.min(19,z+1);draw()};$('zo').onclick=()=>{z=Math.max(4,z-1);draw()};
-const ptrs=new Map();let pinchD=0,tapStart=null;
+const ptrs=new Map();let pinchD=0,tapStart=null,lastTap=null,longTimer=null;
+function dropPin(cx,cy){const r=cv.getBoundingClientRect(),[vx,vy]=xy(view);
+ pin=ll(vx+(cx-r.left)-r.width/2,vy+(cy-r.top)-r.height/2);
+ $('pinCoords').textContent=pin[0].toFixed(6)+', '+pin[1].toFixed(6);
+ $('pinCard').style.display='block';draw()}
 cv.onpointerdown=e=>{ptrs.set(e.pointerId,[e.clientX,e.clientY]);cv.setPointerCapture(e.pointerId);
- if(ptrs.size===1)tapStart=[e.clientX,e.clientY,Date.now()];
- if(ptrs.size===2){tapStart=null;const[a,b]=[...ptrs.values()];pinchD=Math.hypot(a[0]-b[0],a[1]-b[1])}};
+ if(ptrs.size===1){tapStart=[e.clientX,e.clientY,Date.now()];
+  clearTimeout(longTimer);longTimer=setTimeout(()=>{if(ptrs.size===1){dropPin(e.clientX,e.clientY);tapStart=null}},550)}
+ if(ptrs.size===2){tapStart=null;clearTimeout(longTimer);const[a,b]=[...ptrs.values()];pinchD=Math.hypot(a[0]-b[0],a[1]-b[1])}};
 cv.onpointermove=e=>{
  if(!ptrs.has(e.pointerId))return;
+ if(tapStart&&Math.hypot(e.clientX-tapStart[0],e.clientY-tapStart[1])>10){clearTimeout(longTimer);tapStart=null}
  const prev=ptrs.get(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
  if(ptrs.size===2){
   const[a,b]=[...ptrs.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);
@@ -151,16 +157,16 @@ cv.onpointermove=e=>{
   return}
  const[x,y]=xy(view);view=ll(x-(e.clientX-prev[0]),y-(e.clientY-prev[1]));follow=false;draw()};
 cv.onpointerup=cv.onpointercancel=e=>{
+ clearTimeout(longTimer);
  if(tapStart&&ptrs.size===1&&Date.now()-tapStart[2]<400&&Math.hypot(e.clientX-tapStart[0],e.clientY-tapStart[1])<10){
-  const r=cv.getBoundingClientRect(),[cx,cy]=xy(view);
-  pin=ll(cx+(e.clientX-r.left)-r.width/2,cy+(e.clientY-r.top)-r.height/2);
-  $('pinCoords').textContent=pin[0].toFixed(6)+', '+pin[1].toFixed(6);
-  $('pinCard').style.display='block';draw()}
+  if(lastTap&&Date.now()-lastTap[2]<400&&Math.hypot(e.clientX-lastTap[0],e.clientY-lastTap[1])<40){dropPin(e.clientX,e.clientY);lastTap=null}
+  else lastTap=[e.clientX,e.clientY,Date.now()]}
  tapStart=null;ptrs.delete(e.pointerId);pinchD=0};
 function hidePin(){pin=null;$('pinCard').style.display='none';draw()}
 $('pinX').onclick=hidePin;
 $('pinSave').onclick=()=>{if(pin){const p=pin;hidePin();addPt(p)}};
 $('pinGo').onclick=()=>{if(pin){goal={n:'الدبوس',p:pin};backI=null;$('back').classList.remove('on');hidePin();info()}};
+$('guideX').onclick=()=>{goal=null;backI=null;$('back').classList.remove('on');draw();info()};
 $('ptsBtn').onclick=()=>{const l=$('list');l.style.display=l.style.display==='block'?'none':'block';list()};
 function setLayer(){const sat=S.layer==='sat';$('layer').textContent=sat?'خريطة شوارع':'قمر صناعي';$('layer').classList.toggle('on',sat);$('credit').textContent=sat?'Esri, Maxar, Earthstar Geographics':'© OpenStreetMap'}
 $('layer').onclick=()=>{S.layer=S.layer==='sat'?'osm':'sat';store();setLayer();draw()};
