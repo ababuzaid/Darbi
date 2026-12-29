@@ -30,12 +30,18 @@ button{border:0;cursor:pointer}
 #list div{display:flex;gap:6px;margin-bottom:6px}
 #list button{flex:1;background:#1f2f26;color:#f3ead7;border-radius:10px;padding:10px;font-size:14px}
 #list button:last-child{flex:0;background:#3a2a22}
+#pinCard{position:absolute;bottom:10px;left:10px;right:10px;background:#14201ae6;border-radius:16px;padding:12px;display:none}
+#pinCard b{display:block;font-size:15px;margin-bottom:8px;direction:ltr;text-align:right}
+#pinCard div{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+#pinCard button{background:#f3ead7;color:#14201a;border-radius:10px;padding:11px;font-size:14px}
+#pinCard button:first-child{background:#e8702a;color:#fff}
 </style></head><body>
 <div id="wrap"><canvas id="c"></canvas>
 <div class="pill" id="title">دربي</div>
 <div class="pill" id="gps">جاري البحث عن الأقمار…</div>
 <div id="tools"><button id="layer">قمر صناعي</button><button id="zi">＋</button><button id="zo">－</button><button id="me">موقعي</button></div>
 <div class="pill" id="guide"></div>
+<div id="pinCard"><b id="pinCoords"></b><div><button id="pinSave">احفظ كنقطة</button><button id="pinGo">روح لها</button><button id="pinX">إلغاء</button></div></div>
 <div id="credit">© OpenStreetMap</div></div>
 <div id="stats">
 <div><b id="stDist">0 م</b><span>المسافة</span></div>
@@ -53,7 +59,7 @@ const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
 let S={track:[],pts:[],layer:'osm',ov:null};
 try{S=JSON.parse(localStorage.getItem('darbi'))||S}catch(e){}
 const store=()=>{try{localStorage.setItem('darbi',JSON.stringify(S))}catch(e){alert('ما انحفظت البيانات، صدّر GPX')}};
-let pos=null,view=S.track.at(-1)||[24.7136,46.6753],z=15,follow=true,rec=false,backI=null,goal=null,lock=null,recStart=null,elapsed=0,speedKmh=0;
+let pos=null,pin=null,view=S.track.at(-1)||[24.7136,46.6753],z=15,follow=true,rec=false,backI=null,goal=null,lock=null,recStart=null,elapsed=0,speedKmh=0;
 const R=Math.PI/180;
 const xy=([a,o],zz=z)=>{const n=256*2**zz,s=Math.sin(a*R);return[(o+180)/360*n,(.5-Math.log((1+s)/(1-s))/(4*Math.PI))*n]};
 const ll=(x,y)=>{const n=256*2**z;return[Math.atan(Math.sinh(Math.PI*(1-2*y/n)))/R,x/n*360-180]};
@@ -78,6 +84,7 @@ function draw(){
  const t=backI!==null?S.track[backI]:goal&&goal.p;
  if(pos&&t){line([pos,t],'#1456c4',3);dot(t,'#1456c4',6)}
  if(pos)dot(pos,'#1456c4',9);
+ if(pin){const[x,y]=P(pin);g.beginPath();g.moveTo(x,y);g.lineTo(x-9,y-24);g.arc(x,y-24,9,Math.PI,0);g.closePath();g.fillStyle='#e8702a';g.fill();g.beginPath();g.arc(x,y-24,4,0,7);g.fillStyle='#fff';g.fill()}
 }
 function info(acc){
  if(acc!==undefined)$('gps').textContent='GPS ±'+Math.round(acc||0)+' م ●';
@@ -131,9 +138,10 @@ $('gpx').onclick=async()=>{
  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()};
 $('me').onclick=()=>{follow=true;if(pos)view=pos;draw()};
 $('zi').onclick=()=>{z=Math.min(19,z+1);draw()};$('zo').onclick=()=>{z=Math.max(4,z-1);draw()};
-const ptrs=new Map();let pinchD=0;
+const ptrs=new Map();let pinchD=0,tapStart=null;
 cv.onpointerdown=e=>{ptrs.set(e.pointerId,[e.clientX,e.clientY]);cv.setPointerCapture(e.pointerId);
- if(ptrs.size===2){const[a,b]=[...ptrs.values()];pinchD=Math.hypot(a[0]-b[0],a[1]-b[1])}};
+ if(ptrs.size===1)tapStart=[e.clientX,e.clientY,Date.now()];
+ if(ptrs.size===2){tapStart=null;const[a,b]=[...ptrs.values()];pinchD=Math.hypot(a[0]-b[0],a[1]-b[1])}};
 cv.onpointermove=e=>{
  if(!ptrs.has(e.pointerId))return;
  const prev=ptrs.get(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
@@ -142,7 +150,17 @@ cv.onpointermove=e=>{
   if(pinchD&&Math.abs(d-pinchD)>24){z=Math.max(4,Math.min(19,z+(d>pinchD?1:-1)));pinchD=d;follow=false;draw()}
   return}
  const[x,y]=xy(view);view=ll(x-(e.clientX-prev[0]),y-(e.clientY-prev[1]));follow=false;draw()};
-cv.onpointerup=cv.onpointercancel=e=>{ptrs.delete(e.pointerId);pinchD=0};
+cv.onpointerup=cv.onpointercancel=e=>{
+ if(tapStart&&ptrs.size===1&&Date.now()-tapStart[2]<400&&Math.hypot(e.clientX-tapStart[0],e.clientY-tapStart[1])<10){
+  const r=cv.getBoundingClientRect(),[cx,cy]=xy(view);
+  pin=ll(cx+(e.clientX-r.left)-r.width/2,cy+(e.clientY-r.top)-r.height/2);
+  $('pinCoords').textContent=pin[0].toFixed(6)+', '+pin[1].toFixed(6);
+  $('pinCard').style.display='block';draw()}
+ tapStart=null;ptrs.delete(e.pointerId);pinchD=0};
+function hidePin(){pin=null;$('pinCard').style.display='none';draw()}
+$('pinX').onclick=hidePin;
+$('pinSave').onclick=()=>{if(pin){const p=pin;hidePin();addPt(p)}};
+$('pinGo').onclick=()=>{if(pin){goal={n:'الدبوس',p:pin};backI=null;$('back').classList.remove('on');hidePin();info()}};
 $('ptsBtn').onclick=()=>{const l=$('list');l.style.display=l.style.display==='block'?'none':'block';list()};
 function setLayer(){const sat=S.layer==='sat';$('layer').textContent=sat?'خريطة شوارع':'قمر صناعي';$('layer').classList.toggle('on',sat);$('credit').textContent=sat?'Esri, Maxar, Earthstar Geographics':'© OpenStreetMap'}
 $('layer').onclick=()=>{S.layer=S.layer==='sat'?'osm':'sat';store();setLayer();draw()};
